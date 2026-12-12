@@ -152,6 +152,17 @@ header a{font-size:14px}
 .stage{flex:1;display:flex;min-height:0}
 #scroller{flex:1;overflow:auto;position:relative;overscroll-behavior:none}
 .graph{position:relative;margin:0 auto}
+#scroller{touch-action:pan-x pan-y}
+.ghuelle{position:relative;margin:0 auto}
+.ghuelle .graph{position:absolute;left:0;top:0;transform-origin:0 0;margin:0}
+.stage{position:relative}
+.zoom{position:absolute;right:14px;bottom:14px;width:126px;display:flex;z-index:5;
+  border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:0 1px 6px rgba(0,0,0,.12);overflow:hidden}
+.stage:not(:has(#graph)) .zoom{display:none}
+@media (min-width:761px){ body.panel .zoom{right:calc(min(700px,58%) + 14px)} }
+.zoom button{flex:1;height:38px;border:0;background:transparent;color:var(--ink);font-size:18px;cursor:pointer;font-family:inherit}
+.zoom button+button{border-left:1px solid var(--line)}
+.zoom button:active{background:var(--code)}
 .graph svg{position:absolute;inset:0;overflow:visible;pointer-events:none}
 .graph path{fill:none;stroke:var(--edge);stroke-width:1.6;transition:opacity .15s}
 .graph path.on{stroke:var(--accent);stroke-width:2.4}
@@ -226,6 +237,7 @@ aside .meta{padding-right:44px}
 <div class="legend" id="legend"></div>
 <div class="stage">
   <div id="scroller"></div>
+  <div class="zoom" id="zoom"><button data-z="-" aria-label="Verkleinern">−</button><button data-z="fit" aria-label="Einpassen">⤢</button><button data-z="+" aria-label="Vergrößern">+</button></div>
   <aside id="panel"></aside>
 </div>
 <script>
@@ -236,6 +248,7 @@ const NACH = {}; B.forEach(b=>b.vor.forEach(v=>(NACH[v] ||= []).push(b.id)));
 const PREF_KEY = "tabellenbaum-prefs-v1";
 let prefs = {tag:"alle", fach:"alle"};
 try{ Object.assign(prefs, JSON.parse(localStorage.getItem(PREF_KEY)||"{}")); }catch(e){}
+let zoom = +prefs.zoom || 1;
 function savePrefs(){ try{ localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); }catch(e){} }
 
 /* ---------- Mini-Markdown ---------- */
@@ -327,7 +340,7 @@ function layout(list){
     nc++;
   }
   const W = innerWidth < 760 ? 156 : 196, H = innerWidth < 760 ? 78 : 76, GX = 16, ROW = 112, PAD = 30;
-  const pos = {}; let offset = PAD; const labels = []; let letztesFach = null;
+  const pos = {}, kanten = []; let offset = PAD; const labels = []; let letztesFach = null;
   const maxL = Math.max(0, ...Object.values(lvl)); const bereiche = [];
   const fachRang = k => FAECHER.findIndex(f=>f[0]===k);
   const reihenfolge = [...Array(nc).keys()].map(c => list.filter(b=>comp[b.id]===c))
@@ -338,33 +351,79 @@ function layout(list){
       letztesFach = nodes[0].kuerzel; bereiche.push({k: letztesFach, x0: offset});
       labels.push({x: offset, y: 6, text: nodes[0].kuerzel + " · " + nodes[0].fach});
     }
-    const rows = []; nodes.forEach(b => (rows[lvl[b.id]] ||= []).push(b.id));
+    // Geschichteter Graph: Kanten über mehrere Ebenen bekommen unsichtbare Zwischenpunkte (Dummies)
+    const auf = {}, ab = {}, istD = {}, rang = {}, wege = [];
+    const knoten = n => { auf[n] ||= []; ab[n] ||= []; };
+    nodes.forEach(b => { knoten(b.id); rang[b.id] = b.reihe; });
+    let nd = 0;
+    nodes.forEach(b => vor(b.id).forEach(v => {
+      let u = v; const kette = [];
+      for(let L = lvl[v] + 1; L < lvl[b.id]; L++){
+        const d = "\u0000" + (nd++); knoten(d); istD[d] = L; rang[d] = (BY[v].reihe + b.reihe)/2;
+        auf[u].push(d); ab[d].push(u); kette.push(d); u = d;
+      }
+      auf[u].push(b.id); ab[b.id].push(u); wege.push({a: v, b: b.id, kette});
+    }));
+    const ebeneVon = n => istD[n] ?? lvl[n];
+    let rows = []; Object.keys(auf).forEach(n => (rows[ebeneVon(n)] ||= []).push(n));
     for(let L = 0; L < rows.length; L++) rows[L] ||= [];
-    // Reihenfolge: Schwerpunkt-Verfahren, um Kreuzungen zu vermeiden
-    const ord = {}; rows.forEach(r=>r.sort((a,b)=>BY[a].reihe-BY[b].reihe).forEach((id,i)=>ord[id]=i));
-    const bary = (id, f) => { const n = f(id); return n.length ? n.reduce((s,x)=>s+ord[x],0)/n.length : ord[id]; };
-    for(let it = 0; it < 4; it++){
-      for(let L = 1; L < rows.length; L++){ rows[L].sort((a,b)=>bary(a,vor)-bary(b,vor)); rows[L].forEach((id,i)=>ord[id]=i); }
-      for(let L = rows.length-2; L >= 0; L--){ rows[L].sort((a,b)=>bary(a,nach)-bary(b,nach)); rows[L].forEach((id,i)=>ord[id]=i); }
+    rows.forEach(r => r.sort((p,q) => rang[p] - rang[q]));
+    const ord = {}; const nummer = () => rows.forEach(r => r.forEach((n,i) => ord[n] = i)); nummer();
+    // Kreuzungen zwischen Ebene L und L+1
+    const kreuz = L => { const e = []; rows[L].forEach(n => auf[n].forEach(m => e.push([ord[n], ord[m]])));
+      let k = 0; for(let i = 0; i < e.length; i++) for(let j = i+1; j < e.length; j++) if((e[i][0]-e[j][0])*(e[i][1]-e[j][1]) < 0) k++; return k; };
+    const summe = () => { let k = 0; for(let L = 0; L < rows.length-1; L++) k += kreuz(L); return k; };
+    const bary = (n, f) => { const m = f[n]; return m.length ? m.reduce((s,x)=>s+ord[x],0)/m.length : ord[n]; };
+    let best = rows.map(r=>[...r]), bestK = summe();
+    for(let it = 0; it < 24 && bestK; it++){
+      if(it % 2 === 0) for(let L = 1; L < rows.length; L++){ const r = rows[L]; const bv = Object.fromEntries(r.map(n=>[n,bary(n,ab)])); r.sort((p,q)=>bv[p]-bv[q]); r.forEach((n,i)=>ord[n]=i); }
+      else for(let L = rows.length-2; L >= 0; L--){ const r = rows[L]; const bv = Object.fromEntries(r.map(n=>[n,bary(n,auf)])); r.sort((p,q)=>bv[p]-bv[q]); r.forEach((n,i)=>ord[n]=i); }
+      const k = summe(); if(k < bestK){ bestK = k; best = rows.map(r=>[...r]); }
     }
-    // x: von unten nach oben über den Vorgängern zentrieren, Überlappungen auflösen
+    rows = best; nummer();
+    // Feinschliff: Nachbarn tauschen, solange es Kreuzungen spart
+    const lokal = L => (L > 0 ? kreuz(L-1) : 0) + (L < rows.length-1 ? kreuz(L) : 0);
+    for(let besser = true, runde = 0; besser && runde < 20; runde++){
+      besser = false;
+      for(let L = 0; L < rows.length; L++){ const r = rows[L];
+        for(let i = 0; i+1 < r.length; i++){
+          const vorher = lokal(L); [r[i], r[i+1]] = [r[i+1], r[i]]; ord[r[i]] = i; ord[r[i+1]] = i+1;
+          if(lokal(L) < vorher) besser = true; else { [r[i], r[i+1]] = [r[i+1], r[i]]; ord[r[i]] = i; ord[r[i+1]] = i+1; }
+        } }
+    }
+    // x (Mitte): echte Bausteine brauchen W, Zwischenpunkte nur einen schmalen Kanal
     const x = {};
+    const abst = (p,q) => !istD[p] && !istD[q] ? W + GX : (istD[p] && istD[q] ? 14 : W/2 + 14);
     const legen = (row, want) => {
-      const step = W + GX;
-      row.forEach((id,i)=>{ x[id] = want(id); if(i && x[id] < x[row[i-1]] + step) x[id] = x[row[i-1]] + step; });
-      const soll = row.reduce((s,id)=>s+want(id),0)/row.length, ist = row.reduce((s,id)=>s+x[id],0)/row.length;
-      row.forEach(id=>x[id] += soll - ist);
-      for(let i = 1; i < row.length; i++) if(x[row[i]] < x[row[i-1]] + step) x[row[i]] = x[row[i-1]] + step;
+      if(!row.length) return;
+      row.forEach((n,i)=>{ x[n] = want(n); if(i && x[n] < x[row[i-1]] + abst(row[i-1],n)) x[n] = x[row[i-1]] + abst(row[i-1],n); });
+      const soll = row.reduce((s,n)=>s+want(n),0)/row.length, ist = row.reduce((s,n)=>s+x[n],0)/row.length;
+      row.forEach(n=>x[n] += soll - ist);
+      for(let i = 1; i < row.length; i++) if(x[row[i]] < x[row[i-1]] + abst(row[i-1],row[i])) x[row[i]] = x[row[i-1]] + abst(row[i-1],row[i]);
     };
-    rows[0].forEach((id,i)=>x[id] = i*(W+GX));
-    for(let L = 1; L < rows.length; L++) legen(rows[L], id => { const v = vor(id); return v.reduce((s,y)=>s+x[y],0)/v.length; });
-    for(let L = rows.length-2; L >= 0; L--) legen(rows[L], id => { const n = nach(id); return n.length ? (n.reduce((s,y)=>s+x[y],0)/n.length + x[id])/2 : x[id]; });
-    const minx = Math.min(...nodes.map(b=>x[b.id])), maxx = Math.max(...nodes.map(b=>x[b.id]));
-    nodes.forEach(b => pos[b.id] = {x: x[b.id]-minx+offset, y: PAD + (maxL - lvl[b.id])*ROW + 20});
-    offset += maxx - minx + W + 40;
+    const mittel = (n, f) => f[n].reduce((s,y)=>s+x[y],0)/f[n].length;
+    { let s = 0; rows[0].forEach((n,i) => { if(i) s += abst(rows[0][i-1], n); x[n] = s; }); }
+    for(let L = 1; L < rows.length; L++) legen(rows[L], n => ab[n].length ? mittel(n, ab) : x[n] ?? 0);
+    for(let pass = 0; pass < 2; pass++){
+      for(let L = rows.length-2; L >= 0; L--) legen(rows[L], n => auf[n].length ? (mittel(n, auf) + x[n])/2 : x[n]);
+      for(let L = 1; L < rows.length; L++) legen(rows[L], n => ab[n].length ? (mittel(n, ab) + x[n])/2 : x[n]);
+    }
+    const alle = Object.keys(x);
+    const minx = Math.min(...alle.map(n=>x[n] - (istD[n] ? 0 : W/2))), maxx = Math.max(...alle.map(n=>x[n] + (istD[n] ? 0 : W/2)));
+    const yTop = L => PAD + (maxL - L)*ROW + 20;
+    nodes.forEach(b => pos[b.id] = {x: x[b.id] - W/2 - minx + offset, y: yTop(lvl[b.id])});
+    wege.forEach(w => {
+      const X = n => x[n] - minx + offset;
+      let px = X(w.a), py = yTop(lvl[w.a]), d = `M${px},${py}`;
+      const kurve = (qx, qy) => { const my = (py + qy)/2; d += ` C${px},${my} ${qx},${my} ${qx},${qy}`; px = qx; py = qy; };
+      w.kette.forEach(n => { kurve(X(n), yTop(istD[n]) + H); d += ` L${X(n)},${yTop(istD[n])}`; py = yTop(istD[n]); });
+      kurve(X(w.b), yTop(lvl[w.b]) + H);
+      kanten.push({a: w.a, b: w.b, d});
+    });
+    offset += maxx - minx + 40;
   }
   if(bereiche.length) bereiche.at(-1).x1 = offset - 40;
-  return {pos, W, H, labels, bereiche, width: offset - 40 + PAD, height: PAD*2 + maxL*ROW + H + 40, vor, nach};
+  return {pos, kanten, W, H, labels, bereiche, width: offset - 40 + PAD, height: PAD*2 + maxL*ROW + H + 40, vor, nach};
 }
 
 /* ---------- Anzeige ---------- */
@@ -384,7 +443,7 @@ function renderHeader(){
 let legStand = "";
 function legende(){
   let faecher = [...new Set(B.filter(sichtbar).map(b=>b.kuerzel))];
-  if(G && G.bereiche){ const l = scroller.scrollLeft, r = l + scroller.clientWidth;
+  if(G && G.bereiche){ const l = scroller.scrollLeft/zoom, r = l + scroller.clientWidth/zoom;
     faecher = G.bereiche.filter(f => f.x1 > l + 40 && f.x0 < r - 40).map(f=>f.k); }
   const stand = faecher.join(); if(stand === legStand) return; legStand = stand;
   const seen = new Set(); let lg = "", fach = null;
@@ -400,11 +459,7 @@ function renderGraph(){
   G = layout(list);
   const {pos, W, H} = G;
   let svg = "", html = "";
-  list.forEach(b => G.vor(b.id).forEach(v => {
-    const a = pos[v], c = pos[b.id];
-    const x1 = a.x + W/2, y1 = a.y, x2 = c.x + W/2, y2 = c.y + H, my = (y1 + y2)/2;
-    svg += `<path data-a="${v}" data-b="${b.id}" d="M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}"/>`;
-  }));
+  G.kanten.forEach(k => svg += `<path data-a="${k.a}" data-b="${k.b}" d="${k.d}"/>`);
   list.forEach(b => {
     const p = pos[b.id];
     const ex = extern(b.id);
@@ -412,7 +467,8 @@ function renderGraph(){
       <span class="nid">${b.id}</span><span class="nname">${esc(b.name)}</span>${ex.length ? `<span class="ext">↗ ${ex.join(" ")}</span>` : ""}</button>`;
   });
   G.labels.forEach((l,i) => html += `<div class="fachlabel${i ? " trenn" : ""}" style="left:${l.x}px;top:${l.y}px">${esc(l.text)}</div>`);
-  scroller.innerHTML = `<div class="graph" id="graph" style="width:${G.width}px;height:${G.height}px"><svg width="${G.width}" height="${G.height}">${svg}</svg>${html}</div>`;
+  scroller.innerHTML = `<div class="ghuelle" id="ghuelle"><div class="graph" id="graph" style="width:${G.width}px;height:${G.height}px"><svg width="${G.width}" height="${G.height}">${svg}</svg>${html}</div></div>`;
+  zoomSetzen(zoom);
   scroller.scrollTop = scroller.scrollHeight;
   legende();
   if(typeof suchen === "function" && sucheEl.value.trim()) suchen();
@@ -501,7 +557,54 @@ function route(){
   if(BY[id]) zeige(id);
   else { sel = null; document.body.classList.remove("panel"); hebeHervor(null); }
 }
+/* ---------- Zoom: zwei Finger, Strg+Mausrad/Touchpad, Knöpfe ---------- */
+const ZMIN = 0.25, ZMAX = 2.5;
+function zoomSetzen(z, mx, my){
+  const g = document.getElementById("graph"), h = document.getElementById("ghuelle"); if(!g || !G) return;
+  z = Math.min(ZMAX, Math.max(ZMIN, z));
+  if(mx === undefined){ mx = scroller.clientWidth/2; my = scroller.clientHeight/2; }
+  const cx = (scroller.scrollLeft + mx - h.offsetLeft)/zoom, cy = (scroller.scrollTop + my)/zoom;
+  zoom = z;
+  g.style.transform = `scale(${z})`;
+  h.style.width = G.width*z + "px"; h.style.height = G.height*z + "px";
+  scroller.scrollLeft = cx*z + h.offsetLeft - mx; scroller.scrollTop = cy*z - my;
+  legende();
+}
+function zoomMerken(){ prefs.zoom = Math.round(zoom*100)/100; savePrefs(); }
+function zoomEinpassen(){
+  if(!G) return;
+  zoomSetzen(Math.min(1, scroller.clientWidth/G.width, scroller.clientHeight/G.height));
+  scroller.scrollLeft = 0; scroller.scrollTop = scroller.scrollHeight; zoomMerken();
+}
+document.getElementById("zoom").addEventListener("click", e => { const b = e.target.closest("button"); if(!b) return;
+  if(b.dataset.z === "fit") zoomEinpassen(); else { zoomSetzen(zoom * (b.dataset.z === "+" ? 1.25 : 0.8)); zoomMerken(); } });
+let pinch = null, gerade = 0;
+const punkt = e => { const r = scroller.getBoundingClientRect(), [a,b] = e.touches;
+  return {x: (a.clientX + b.clientX)/2 - r.left, y: (a.clientY + b.clientY)/2 - r.top, d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)}; };
+scroller.addEventListener("touchstart", e => {
+  if(e.touches.length === 2 && G){ const p = punkt(e); pinch = {...p, z: zoom}; }
+}, {passive:true});
+scroller.addEventListener("touchmove", e => {
+  if(!pinch || e.touches.length !== 2) return;
+  e.preventDefault();
+  const p = punkt(e);
+  // Verschieben mit zwei Fingern + Zoomen um die Fingermitte
+  scroller.scrollLeft -= p.x - pinch.x; scroller.scrollTop -= p.y - pinch.y;
+  zoomSetzen(pinch.z * p.d / pinch.d, p.x, p.y);
+  pinch.x = p.x; pinch.y = p.y; gerade = Date.now();
+}, {passive:false});
+scroller.addEventListener("touchend", e => { if(pinch && e.touches.length < 2){ pinch = null; zoomMerken(); } }, {passive:true});
+scroller.addEventListener("touchcancel", () => { pinch = null; }, {passive:true});
+["gesturestart","gesturechange"].forEach(t => scroller.addEventListener(t, e => e.preventDefault()));
+scroller.addEventListener("wheel", e => {
+  if(!e.ctrlKey || !G) return;
+  e.preventDefault();
+  const r = scroller.getBoundingClientRect();
+  zoomSetzen(zoom * Math.exp(-e.deltaY * 0.0025), e.clientX - r.left, e.clientY - r.top);
+  clearTimeout(zoomSetzen.t); zoomSetzen.t = setTimeout(zoomMerken, 300);
+}, {passive:false});
 scroller.addEventListener("click", e => {
+  if(Date.now() - gerade < 400) return;
   const img = e.target.closest("img.shot");
   if(img){ const g = document.createElement("div"); g.id = "gross"; g.innerHTML = `<img src="${img.src}" alt="">`; g.onclick = () => g.remove(); document.body.append(g); return; }
   const n = e.target.closest(".node");
