@@ -129,6 +129,8 @@ img.shot{display:block;max-width:100%;max-height:460px;margin:8px 0 4px;border:1
 #gross{position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:60;display:flex;align-items:center;justify-content:center;cursor:zoom-out;overflow:auto}
 #gross img{max-width:96vw;max-height:none;background:#fff}
 header .sp{flex:1}
+.filterbox{display:contents}
+.fknopf{display:none}
 header a{font-size:14px}
 .filters{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--bg)}
 .chip{border:0;border-left:1px solid var(--line);padding:4px 11px;font-size:13px;cursor:pointer;background:transparent;white-space:nowrap}
@@ -223,10 +225,24 @@ aside .meta{padding-right:44px}
   .md .formel{font-size:14px}
   .node .nname{font-size:12px}
   .legend{display:none}
-  header{gap:6px 10px;padding:6px 10px}
-  header h1{font-size:15px}
+  header{gap:6px;padding:6px 8px;flex-wrap:nowrap;position:relative}
+  header h1,header .sp{display:none}
+  .suche{flex:1 1 auto;min-width:0;max-width:none}
+  .suche input{height:34px;font-size:16px;padding:4px 10px}
+  #treffer{min-width:0;left:-8px;right:-8px;position:fixed;top:47px;margin:0 8px}
+  .fknopf{display:inline-flex;align-items:center;gap:4px;flex:none;height:34px;max-width:38vw;padding:0 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
+  .fknopf svg{width:15px;height:15px;flex:none}
+  .fknopf span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fknopf.aktiv{border-color:var(--accent);color:var(--accent)}
+  .fknopf[aria-expanded="true"]{background:var(--code)}
+  .filterbox{display:none;position:absolute;top:100%;left:0;right:0;flex-direction:column;gap:10px;padding:10px 12px 12px;
+    background:var(--panel);border-bottom:1px solid var(--line);box-shadow:0 8px 20px rgba(0,0,0,.18);z-index:30}
+  header.fo .filterbox{display:flex}
+  .filterbox .filters{display:flex;flex-wrap:wrap}
+  .filterbox .chip{padding:7px 12px;font-size:14px}
+  .nav{gap:4px;flex:none}
   .nav a span{display:none}
-  .nav a{padding:6px 9px}
+  .nav a{padding:0;width:34px;height:34px;justify-content:center}
   .chip{padding:4px 8px}
 }
 </style>
@@ -235,8 +251,11 @@ aside .meta{padding-right:44px}
 <header>
   <h1>Tabellenbaum</h1>
   <div class="suche"><input id="suche" type="search" placeholder="Suchen" autocomplete="off"><div id="treffer" hidden></div></div>
+  <button class="fknopf" id="fknopf" aria-expanded="false" aria-controls="filterbox" title="Filter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4-2v-4L3 5z"/></svg><span id="fstand">Alle</span></button>
+  <div class="filterbox" id="filterbox">
   <div class="fgrp"><span class="flabel">Lehrgang</span><div class="filters" id="tagFilter"></div></div>
   <div class="fgrp"><span class="flabel">Fach</span><div class="filters" id="fachFilter"></div></div>
+  </div>
   <span class="sp"></span>
   <nav class="nav">
     <a href="#/" data-r="baum" title="Baum"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="17" width="6" height="5" rx="1"/><rect x="16" y="17" width="6" height="5" rx="1"/><path d="M12 7v5M5 17v-5h14v5"/></svg><span>Baum</span></a>
@@ -448,8 +467,16 @@ function renderHeader(){
   ff.innerHTML = [["alle","Alle","alle Fächer"], ...FAECHER.map(([k,n])=>[k,k,n])]
     .map(([v,t,n])=>`<button class="chip" data-v="${v}" title="${esc(n)}" aria-pressed="${prefs.fach===v}">${esc(t)}</button>`).join("");
   ff.onclick = e => { const v = e.target.dataset.v; if(!v) return; prefs.fach = v; savePrefs(); renderHeader(); G = null; route(); };
+  const tl = {alle:"", Azubi:"Azubi", Techniker:"Techniker", beides:"beides"}[prefs.tag];
+  const fl = prefs.fach === "alle" ? "" : prefs.fach;
+  document.getElementById("fstand").textContent = [tl, fl].filter(Boolean).join(" · ") || "Alle";
+  document.getElementById("fknopf").classList.toggle("aktiv", !!(tl || fl));
   legende();
 }
+const kopfEl = document.querySelector("header"), fknopf = document.getElementById("fknopf");
+function filterAuf(an){ kopfEl.classList.toggle("fo", an); fknopf.setAttribute("aria-expanded", an); }
+fknopf.addEventListener("click", e => { e.stopPropagation(); filterAuf(!kopfEl.classList.contains("fo")); });
+document.addEventListener("click", e => { if(e.target.isConnected && !e.target.closest(".filterbox, .fknopf")) filterAuf(false); });
 let legStand = "";
 function legende(){
   let faecher = [...new Set(B.filter(sichtbar).map(b=>b.kuerzel))];
