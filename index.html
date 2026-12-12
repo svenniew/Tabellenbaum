@@ -226,7 +226,10 @@ aside .meta{padding-right:44px}
   .md pre.sketch{font-size:11px}
   .md .formel{font-size:14px}
   .node .nname{font-size:12px}
-  .legend{display:none}
+  .legend{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;gap:0 12px;padding:5px 10px;font-size:12px;scrollbar-width:none;-webkit-overflow-scrolling:touch;-webkit-mask-image:linear-gradient(90deg,#000 85%,transparent);mask-image:linear-gradient(90deg,#000 85%,transparent)}
+  .legend::-webkit-scrollbar{display:none}
+  .legend span,.legend b{flex:none}
+  .legend b{margin-right:-4px}
   header{gap:6px;padding:6px 8px;flex-wrap:nowrap;position:relative}
   header h1,header .sp{display:none}
   .suche{flex:1 1 auto;min-width:0;max-width:none}
