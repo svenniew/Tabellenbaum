@@ -28,7 +28,7 @@ Fach-Kürzel siehe Seite „Fächer“ (z. B. PuG, FuW, KuD, WBL, EuK, HvP, BM, 
 gruppe: Kapitelname aus dem Buch
 tag: Azubi
 voraussetzung: –
-kurz: Ein Satz zur Übersicht (optional)
+kurz: Ein Satz, der kurz wiedergibt, worum es geht
 
 **Buch S. 123–125:** Zusammenfassung …
 
