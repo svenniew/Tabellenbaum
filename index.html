@@ -416,16 +416,20 @@ function layout(list){
   const gleich = (a, b) => BY[a].kuerzel === BY[b].kuerzel;   // Äste nur innerhalb eines Fachs
   const fvor = id => BY[id].vor.filter(v=>ids.has(v) && gleich(v, id));
   const fnach = id => (NACH[id]||[]).filter(v=>ids.has(v) && gleich(v, id));
-  // Knotenpunkte (viele Nachfolger quer durch den Baum) erzeugen die meisten Kreuzungen: ihre Kanten werden erst
-  // nach dem Legen wieder eingesetzt – als Linie, wo sie nichts kreuzen, sonst als Verweis „↗ ID“ am Zielbaustein
+  // Große Fächer: Themen (Gruppen = Farben) bilden eigene Bereiche. Kanten innerhalb eines Themas legen das Layout fest
+  // und werden immer gezeichnet; themenübergreifende Kanten werden erst danach eingesetzt – als Linie, wo sie kurz sind
+  // und nichts kreuzen, sonst als Verweis „↗ ID“ am Zielbaustein
   const proFachN = {}; list.forEach(b => proFachN[b.kuerzel] = (proFachN[b.kuerzel] || 0) + 1);
-  const hubM = {}; const hub = id => hubM[id] ??= proFachN[BY[id].kuerzel] >= 80 && fnach(id).length >= 5;
-  const vor = id => fvor(id).filter(v => !hub(v));
-  const nach = id => hub(id) ? [] : fnach(id);
+  const gross = id => proFachN[BY[id].kuerzel] >= 80;
+  const schwach = (a, b) => gross(b) && BY[a].gruppe !== BY[b].gruppe;
+  const vor = id => fvor(id).filter(v => !schwach(v, id));
+  const nach = id => fnach(id).filter(v => !schwach(id, v));
   // Bänder: Teilbäume eines Fachs (z. B. EuK = TM unten, ME darüber) liegen in eigenen Zeilenbereichen
   const band = id => BY[id].kuerzel + "|" + BY[id].fachkey;
+  // Ebenen: große Fächer nur aus Kanten innerhalb des Themas (jedes Thema ist ein eigener Block), sonst aus allen Kanten im Band
+  const lv = id => (gross(id) ? vor(id) : fvor(id)).filter(x => band(x) === band(id));
   const ilvl = {};
-  const iebene = id => ilvl[id] ?? (ilvl[id] = (() => { const v = fvor(id).filter(x => band(x) === band(id)); return v.length ? 1 + Math.max(...v.map(iebene)) : 0; })());
+  const iebene = id => ilvl[id] ?? (ilvl[id] = (() => { const v = lv(id); return v.length ? 1 + Math.max(...v.map(iebene)) : 0; })());
   list.forEach(b=>iebene(b.id));
   const baender = {};
   list.forEach(b => { const k = band(b.id); const o = baender[k] ||= {k, kuerzel: b.kuerzel, fach: b.fach, reihe: b.reihe, hoehe: 0, unter: new Set()};
@@ -433,30 +437,28 @@ function layout(list){
     fvor(b.id).forEach(v => { if(band(v) !== k) o.unter.add(band(v)); }); });
   const brang = {}; const bR = k => brang[k] ?? (brang[k] = baender[k].unter.size ? 1 + Math.max(...[...baender[k].unter].filter(u=>baender[u]).map(bR), -1) : 0);
   Object.keys(baender).forEach(bR);
-  const bbasis = {};
-  { const proFach = {}; Object.values(baender).forEach(o => (proFach[o.kuerzel] ||= []).push(o));
-    Object.values(proFach).forEach(bs => { bs.sort((a,b) => brang[a.k] - brang[b.k] || a.reihe - b.reihe); let L = 0; bs.forEach(o => { bbasis[o.k] = L; L += o.hoehe; }); }); }
-  const lvl = {}; list.forEach(b => lvl[b.id] = bbasis[band(b.id)] + ilvl[b.id]);
-  // Kanten kurz halten: Bausteine rücken bis direkt unter ihren frühesten Nachfolger (innerhalb ihres Bandes)
-  [...list].sort((a,b) => lvl[b.id] - lvl[a.id]).forEach(b => {
-    const n = fnach(b.id); if(!n.length) return;
-    const deckel = bbasis[band(b.id)] + baender[band(b.id)].hoehe - 1;
-    const t = Math.min(deckel, Math.min(...n.map(x => lvl[x])) - 1);
-    if(t > lvl[b.id]) lvl[b.id] = t;
-  });
-  // Zusammenhangskomponenten (jeder Grundbaustein mit seinem Wissensbaum)
+  // Zusammenhangskomponenten (jeder Grundbaustein mit seinem Wissensbaum; in großen Fächern: ein Thema bzw. Teil davon)
   const comp = {}; let nc = 0;
   for(const b of list){
     if(comp[b.id] !== undefined) continue;
     const st = [b.id]; comp[b.id] = nc;
-    while(st.length){ const x = st.pop(); for(const y of [...fvor(x), ...fnach(x)]) if(comp[y] === undefined){ comp[y] = nc; st.push(y); } }
+    while(st.length){ const x = st.pop(); for(const y of [...vor(x), ...nach(x)]) if(comp[y] === undefined){ comp[y] = nc; st.push(y); } }
     nc++;
   }
+  // Blöcke großer Fächer werden später gepackt; ihre Höhe bestimmt die Bandhöhe nur bis HMAX Ebenen
+  const ctop = {}; list.forEach(b => ctop[comp[b.id]] = Math.max(ctop[comp[b.id]] ?? 0, ilvl[b.id]));
+  const bbasis = {};
+  { const proFach = {}; Object.values(baender).forEach(o => (proFach[o.kuerzel] ||= []).push(o));
+    Object.values(proFach).forEach(bs => { bs.sort((a,b) => brang[a.k] - brang[b.k] || a.reihe - b.reihe); let L = 0; bs.forEach(o => { bbasis[o.k] = L; L += o.hoehe; }); }); }
+  const lvl = {}; list.forEach(b => lvl[b.id] = gross(b.id) ? ilvl[b.id] : bbasis[band(b.id)] + ilvl[b.id]);
+  // Kanten kurz halten: Bausteine rücken bis direkt unter ihren frühesten Nachfolger (innerhalb ihres Bandes bzw. Blocks)
+  [...list].sort((a,b) => lvl[b.id] - lvl[a.id]).forEach(b => {
+    const g = gross(b.id), n = g ? nach(b.id) : fnach(b.id); if(!n.length) return;
+    const deckel = g ? ctop[comp[b.id]] : bbasis[band(b.id)] + baender[band(b.id)].hoehe - 1;
+    const t = Math.min(deckel, Math.min(...n.map(x => lvl[x])) - 1);
+    if(t > lvl[b.id]) lvl[b.id] = t;
+  });
   const W = innerWidth < 760 ? 156 : 196, H = innerWidth < 760 ? 78 : 76, GX = 16, ROW = 112, PAD = 30, BANDLUFT = 56;
-  // y je Ebene: an Bandgrenzen (z. B. TM → ME) zusätzlicher Abstand für die Trennung
-  const bandStart = new Set(Object.values(bbasis).filter(L => L > 0));
-  const maxL0 = Math.max(0, ...Object.values(lvl));
-  const yAb = []; { let y = PAD + 20 + (bandStart.size ? 30 : 0); for(let L = maxL0; L >= 0; L--){ yAb[L] = y; y += ROW + (bandStart.has(L) ? BANDLUFT : 0); } }
   const probe = d => { const t = d.match(/[MCL]|-?[\d.]+/g); const out = []; let i = 0, cx = 0, cy = 0, c;
     while(i < t.length){ if(/[MCL]/.test(t[i])) c = t[i++];
       if(c !== "C"){ cx = +t[i++]; cy = +t[i++]; out.push([cx,cy]); }
@@ -464,16 +466,14 @@ function layout(list){
         for(let k = 1; k <= 10; k++){ const u = k/10, v = 1-u; out.push([v*v*v*cx+3*v*v*u*x1+3*v*u*u*x2+u*u*u*x3, v*v*v*cy+3*v*v*u*y1+3*v*u*u*y2+u*u*u*y3]); } cx = x3; cy = y3; } }
     return out; };
   const pos = {}, kanten = []; let offset = PAD; const labels = []; let letztesFach = null;
-  const maxL = Math.max(0, ...Object.values(lvl)); const bereiche = [];
+  const LUECKE = +(globalThis.LUECKE ?? 0);
+  const bereiche = [];
   const fachRang = k => FAECHER.findIndex(f=>f[0]===k);
   const reihenfolge = [...Array(nc).keys()].map(c => list.filter(b=>comp[b.id]===c))
     .sort((a,b) => fachRang(a[0].kuerzel) - fachRang(b[0].kuerzel) || Math.min(...a.map(x=>x.reihe)) - Math.min(...b.map(x=>x.reihe)));
+  // 1. jeden Block für sich legen (Reihenfolge und x innerhalb des Blocks)
+  const bloecke = [];
   for(const nodes of reihenfolge){
-    if(nodes[0].kuerzel !== letztesFach){
-      if(letztesFach !== null){ bereiche.at(-1).x1 = offset - 40; offset += 80; }
-      letztesFach = nodes[0].kuerzel; bereiche.push({k: letztesFach, x0: offset});
-      labels.push({x: offset, y: 6, text: nodes[0].kuerzel + " · " + FAECHER[fachRang(nodes[0].kuerzel)][1]});
-    }
     // Geschichteter Graph: Kanten über mehrere Ebenen bekommen unsichtbare Zwischenpunkte (Dummies)
     const auf = {}, ab = {}, istD = {}, rang = {}, wege = [];
     const knoten = n => { auf[n] ||= []; ab[n] ||= []; };
@@ -555,39 +555,60 @@ function layout(list){
       if(pass % 2) for(let L = rows.length-1; L >= 0; L--) legen(rows[L], nachbarn);
       else for(let L = 0; L < rows.length; L++) legen(rows[L], nachbarn);
     }
-    // Knotenpunkte ohne gelegte Kanten: in ihrer Zeile unter die Mitte ihrer Nachfolger schieben
-    const hubs = nodes.filter(b => hub(b.id) && fnach(b.id).some(t => x[t] !== undefined));
-    if(hubs.length){
-      const ziel = n => { const t = fnach(n).filter(t => x[t] !== undefined); return t.reduce((s,y)=>s+x[y],0)/t.length; };
-      const istHub = new Set(hubs.map(b=>b.id));
-      rows.forEach((r, L) => { if(!r.some(n => istHub.has(n))) return;
-        const alt = [...r], vorher = lokal(L);
-        const k = Object.fromEntries(r.map(n => [n, istHub.has(n) ? ziel(n) : x[n]])); r.sort((p,q)=>k[p]-k[q]); r.forEach((n,i)=>ord[n]=i);
-        if(lokal(L) > vorher){ r.splice(0, r.length, ...alt); r.forEach((n,i)=>ord[n]=i); } });
-      nummer();
-      for(let L = 0; L < rows.length; L++) legen(rows[L], n => istHub.has(n) ? ziel(n) : x[n]);
-    }
     const alle = Object.keys(x);
     const minx = Math.min(...alle.map(n=>x[n] - (istD[n] ? 0 : W/2))), maxx = Math.max(...alle.map(n=>x[n] + (istD[n] ? 0 : W/2)));
-    const yTop = L => yAb[L];
+    bloecke.push({nodes, x, istD, wege, minx, maxx});
+  }
+  // 2. Blöcke platzieren: kleine Fächer nebeneinander; große Fächer gepackt – ganz links, so tief wie möglich im eigenen Band
+  let belegt = [], fachX0 = PAD, rechts = PAD;
+  for(const c of bloecke){
+    const nodes = c.nodes;
+    if(nodes[0].kuerzel !== letztesFach){
+      if(letztesFach !== null){ bereiche.at(-1).x1 = rechts - 40; fachX0 = rechts + 80; }
+      belegt = []; rechts = fachX0;
+      letztesFach = nodes[0].kuerzel; bereiche.push({k: letztesFach, x0: fachX0});
+      labels.push({x: fachX0, y: 6, text: nodes[0].kuerzel + " · " + FAECHER[fachRang(nodes[0].kuerzel)][1]});
+    }
+    const breite = c.maxx - c.minx;
+    if(!gross(nodes[0].id)){ c.offset = rechts; c.dl = 0; rechts += breite + 40; continue; }
+    const luft = 64, bk = band(nodes[0].id), hb = baender[bk].hoehe, h = Math.max(...nodes.map(b=>lvl[b.id])) + 1;
+    const frei = (x0, b0) => !belegt.some(r => r.bk === bk && r.L0 < b0 + h + LUECKE && b0 < r.L1 + LUECKE && r.x0 < x0 + breite + luft && x0 < r.x1);
+    let platz = null;
+    for(const x0 of [fachX0, ...belegt.filter(r => r.bk === bk).map(r => r.x1)].sort((a,b)=>a-b)){
+      for(let b0 = 0; b0 + h <= hb; b0++) if(frei(x0, b0)){ platz = [x0, b0]; break; }
+      if(platz) break;
+    }
+    c.offset = platz[0]; c.dl = bbasis[bk] + platz[1];
+    belegt.push({bk, x0: platz[0], x1: platz[0] + breite + luft, L0: platz[1], L1: platz[1] + h});
+    rechts = Math.max(rechts, platz[0] + breite + luft);
+    nodes.forEach(b => lvl[b.id] += c.dl);
+  }
+  offset = rechts;
+  if(bereiche.length) bereiche.at(-1).x1 = offset - 40;
+  // y je Ebene: an Bandgrenzen (z. B. TM → ME) zusätzlicher Abstand für die Trennung
+  const bandStart = new Set(Object.values(bbasis).filter(L => L > 0));
+  const maxL0 = Math.max(0, ...Object.values(lvl));
+  const yAb = []; { let y = PAD + 20 + (bandStart.size ? 30 : 0); for(let L = maxL0; L >= 0; L--){ yAb[L] = y; y += ROW + (bandStart.has(L) ? BANDLUFT : 0); } }
+  const yTop = L => yAb[L];
+  // 3. Bausteine und Kanten ausgeben
+  for(const {nodes, x, istD, wege, minx, offset, dl} of bloecke){
     nodes.forEach(b => pos[b.id] = {x: x[b.id] - W/2 - minx + offset, y: yTop(lvl[b.id])});
     wege.forEach(w => {
       const X = n => x[n] - minx + offset;
       let px = X(w.a), py = yTop(lvl[w.a]), d = `M${px},${py}`;
       const kurve = (qx, qy) => { const my = (py + qy)/2; d += ` C${px},${my} ${qx},${my} ${qx},${qy}`; px = qx; py = qy; };
-      w.kette.forEach(n => { kurve(X(n), yTop(istD[n]) + H); d += ` L${X(n)},${yTop(istD[n])}`; py = yTop(istD[n]); });
+      w.kette.forEach(n => { kurve(X(n), yTop(istD[n] + dl) + H); d += ` L${X(n)},${yTop(istD[n] + dl)}`; py = yTop(istD[n] + dl); });
       kurve(X(w.b), yTop(lvl[w.b]) + H);
       kanten.push({a: w.a, b: w.b, d, quer: band(w.a) !== band(w.b)});
     });
-    offset += maxx - minx + 40;
   }
   if(bereiche.length) bereiche.at(-1).x1 = offset - 40;
-  // Kanten der Knotenpunkte wieder einsetzen
+  // themenübergreifende Kanten wieder einsetzen
   const verweise = {}, versteckt = [];
   const linien = kanten.map(k => { const p = probe(k.d); return {k, p, x0: Math.min(...p.map(q=>q[0])), x1: Math.max(...p.map(q=>q[0])), y0: Math.min(...p.map(q=>q[1])), y1: Math.max(...p.map(q=>q[1]))}; });
   const schneidet = (a,b,c,d) => { const o = (p,q,r) => Math.sign((q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0])); return o(a,b,c)*o(a,b,d) < 0 && o(c,d,a)*o(c,d,b) < 0; };
   const kandidaten = [];
-  list.forEach(b => fvor(b.id).forEach(v => { if(hub(v)) kandidaten.push({a: v, b: b.id}); }));
+  list.forEach(b => fvor(b.id).forEach(v => { if(schwach(v, b.id)) kandidaten.push({a: v, b: b.id}); }));
   kandidaten.sort((p,q) => (lvl[p.b]-lvl[p.a]) - (lvl[q.b]-lvl[q.a]) || Math.abs(pos[p.a].x-pos[p.b].x) - Math.abs(pos[q.a].x-pos[q.b].x));
   for(const e of kandidaten){
     const ax = pos[e.a].x + W/2, ay = pos[e.a].y, bx = pos[e.b].x + W/2, by = pos[e.b].y + H, my = (ay + by)/2;
